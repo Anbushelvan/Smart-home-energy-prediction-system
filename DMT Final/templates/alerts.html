@@ -1,0 +1,470 @@
+
+{% extends 'base.html' %}
+{% block content %}
+<h3><i class="bi bi-bell-fill me-2"></i>Alerts & Notifications</h3>
+
+<div class="row">
+  <div class="col-12 col-lg-8">
+    <div class="card mb-3">
+      <div class="card-header d-flex justify-content-between align-items-center">
+        <h5 class="mb-0">Alert Rules</h5>
+        <button class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#addAlertModal">
+          <i class="bi bi-plus-circle me-1"></i>Add Alert
+        </button>
+      </div>
+      <div class="card-body">
+        <div id="alertsList">
+          <div class="text-center text-muted py-4">
+            <i class="bi bi-hourglass-split" style="font-size: 2rem;"></i>
+            <p class="mt-2">Loading alerts...</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  
+  <div class="col-12 col-lg-4">
+    <div class="card mb-3">
+      <div class="card-header">
+        <h5 class="mb-0"><i class="bi bi-envelope me-2"></i>Send Test Email</h5>
+      </div>
+      <div class="card-body">
+        <div class="mb-3">
+          <label class="form-label">Email Address</label>
+          <input type="email" class="form-control" id="testEmailTo" placeholder="your@email.com" />
+          <div class="form-text">Leave empty to use default email</div>
+        </div>
+        <div class="mb-3">
+          <label class="form-label">Subject</label>
+          <input type="text" class="form-control" id="testEmailSubject" value="Test Email from Energy Monitor" />
+        </div>
+        <div class="mb-3">
+          <label class="form-label">Message</label>
+          <textarea class="form-control" id="testEmailMessage" rows="3" placeholder="Enter your test message here...">Test email from Energy Monitor</textarea>
+        </div>
+        <button class="btn btn-primary w-100" id="sendTestEmailBtn">
+          <i class="bi bi-send me-1"></i>Send Test Email
+        </button>
+        <div id="emailTestResult" class="mt-2"></div>
+      </div>
+    </div>
+    
+    <div class="card mb-3">
+      <div class="card-header d-flex justify-content-between align-items-center">
+        <h5 class="mb-0">Notifications</h5>
+        <div>
+          <button class="btn btn-sm btn-outline-secondary" id="checkAlertsBtn" title="Check Alerts">
+            <i class="bi bi-arrow-clockwise"></i>
+          </button>
+          <button class="btn btn-sm btn-outline-secondary" id="clearNotificationsBtn" title="Clear All">
+            <i class="bi bi-trash"></i>
+          </button>
+        </div>
+      </div>
+      <div class="card-body" style="max-height: 500px; overflow-y: auto;">
+        <div id="notificationsList">
+          <div class="text-center text-muted py-4">
+            <i class="bi bi-bell" style="font-size: 2rem;"></i>
+            <p class="mt-2">No notifications</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Add/Edit Alert Modal -->
+<div class="modal fade" id="addAlertModal" tabindex="-1">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="modalTitle">Add Alert</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <form id="alertForm">
+          <input type="hidden" id="alertId" />
+          <div class="mb-3">
+            <label class="form-label">Alert Name</label>
+            <input type="text" class="form-control" id="alertName" required placeholder="e.g. High Energy Consumption" />
+          </div>
+          <div class="mb-3">
+            <label class="form-label">Alert Type</label>
+            <select class="form-select" id="alertType" required>
+              <option value="threshold">Threshold Alert</option>
+              <option value="spike">Spike Detection</option>
+              <option value="anomaly">Anomaly Detection</option>
+            </select>
+          </div>
+          <div class="mb-3">
+            <label class="form-label">Attribute</label>
+            <select class="form-select" id="alertAttribute" required>
+              {% for attr in attributes %}
+              <option value="{{ attr }}">{{ attr }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="mb-3">
+            <label class="form-label">Appliance (optional)</label>
+            <select class="form-select" id="alertAppliance">
+              <option value="">All Appliances</option>
+              {% for app in appliances %}
+              <option value="{{ app }}">{{ app }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="mb-3" id="thresholdGroup">
+            <label class="form-label">Threshold Value</label>
+            <input type="number" step="0.01" class="form-control" id="alertThreshold" placeholder="e.g. 5.0" />
+            <div class="form-text">Alert when value exceeds this threshold</div>
+          </div>
+          <div class="mb-3" id="spikeThresholdGroup" style="display: none;">
+            <label class="form-label">Spike Sensitivity (Z-Score)</label>
+            <input type="number" step="0.1" min="1" max="5" class="form-control" id="alertSpikeThreshold" value="2.5" />
+            <div class="form-text">Alert when value exceeds this many standard deviations (default: 2.5)</div>
+          </div>
+          <div class="mb-3">
+            <div class="form-check">
+              <input class="form-check-input" type="checkbox" id="alertSendEmail" checked />
+              <label class="form-check-label" for="alertSendEmail">Send Email Notification</label>
+            </div>
+            <div id="emailGroup" class="mt-2">
+              <label class="form-label">Email Address (optional)</label>
+              <input type="email" class="form-control" id="alertEmailTo" placeholder="your@email.com" />
+              <div class="form-text">Leave empty to use default email from environment variables</div>
+            </div>
+          </div>
+          <div class="form-check">
+            <input class="form-check-input" type="checkbox" id="alertEnabled" checked />
+            <label class="form-check-label" for="alertEnabled">Enable Alert</label>
+          </div>
+        </form>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+        <button type="button" class="btn btn-primary" id="saveAlertBtn">Save Alert</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+let editingAlertId = null;
+
+// Load alerts on page load
+async function loadAlerts() {
+  try {
+    const res = await fetch('/api/alerts');
+    const alerts = await res.json();
+    renderAlerts(alerts);
+  } catch (e) {
+    console.error('Error loading alerts:', e);
+    document.getElementById('alertsList').innerHTML = '<div class="alert alert-danger">Error loading alerts</div>';
+  }
+}
+
+function renderAlerts(alerts) {
+  const container = document.getElementById('alertsList');
+  if (alerts.length === 0) {
+    container.innerHTML = '<div class="text-center text-muted py-4"><i class="bi bi-bell-slash" style="font-size: 2rem;"></i><p class="mt-2">No alerts configured. Click "Add Alert" to create one.</p></div>';
+    return;
+  }
+  
+  container.innerHTML = alerts.map(alert => `
+    <div class="card mb-2 ${!alert.enabled ? 'opacity-50' : ''}">
+      <div class="card-body">
+        <div class="d-flex justify-content-between align-items-start">
+          <div class="flex-grow-1">
+            <h6 class="mb-1">
+              ${alert.enabled ? '<span class="badge bg-success me-2">Active</span>' : '<span class="badge bg-secondary me-2">Disabled</span>'}
+              ${escapeHtml(alert.name)}
+            </h6>
+            <p class="mb-1 small text-muted">
+              Type: <strong>${alert.alert_type}</strong> | 
+              Attribute: <strong>${alert.attribute}</strong>
+              ${alert.appliance ? `| Appliance: <strong>${alert.appliance}</strong>` : ''}
+            </p>
+            ${alert.alert_type === 'threshold' ? `<p class="mb-1 small">Threshold: <strong>${alert.threshold}</strong></p>` : ''}
+            ${alert.alert_type === 'spike' ? `<p class="mb-1 small">Sensitivity: <strong>${alert.spike_threshold}σ</strong></p>` : ''}
+            ${alert.send_email ? `<p class="mb-1 small"><i class="bi bi-envelope me-1"></i>Email: <strong>${alert.email_to || 'Default'}</strong></p>` : ''}
+            ${alert.trigger_count > 0 ? `<p class="mb-0 small text-warning"><i class="bi bi-exclamation-triangle me-1"></i>Triggered ${alert.trigger_count} time(s)</p>` : ''}
+          </div>
+          <div class="btn-group btn-group-sm">
+            <button class="btn btn-outline-primary" onclick="editAlert('${alert.id}')" title="Edit">
+              <i class="bi bi-pencil"></i>
+            </button>
+            <button class="btn btn-outline-danger" onclick="deleteAlert('${alert.id}')" title="Delete">
+              <i class="bi bi-trash"></i>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `).join('');
+}
+
+async function loadNotifications() {
+  try {
+    const res = await fetch('/api/alerts/notifications');
+    const notifications = await res.json();
+    renderNotifications(notifications);
+  } catch (e) {
+    console.error('Error loading notifications:', e);
+  }
+}
+
+function renderNotifications(notifications) {
+  const container = document.getElementById('notificationsList');
+  if (notifications.length === 0) {
+    container.innerHTML = '<div class="text-center text-muted py-4"><i class="bi bi-bell" style="font-size: 2rem;"></i><p class="mt-2">No notifications</p></div>';
+    return;
+  }
+  
+  container.innerHTML = notifications.map(notif => `
+    <div class="alert ${notif.read ? 'alert-secondary' : 'alert-warning'} alert-dismissible fade show mb-2" role="alert">
+      <small class="text-muted d-block mb-1">${new Date(notif.timestamp).toLocaleString()}</small>
+      <div class="mb-1">${escapeHtml(notif.message)}</div>
+      <small class="text-muted">Value: <strong>${notif.value.toFixed(2)}</strong></small>
+      <button type="button" class="btn-close btn-close-sm" onclick="markRead('${notif.id}')"></button>
+    </div>
+  `).join('');
+}
+
+function escapeHtml(text) {
+  const div = document.createElement('div');
+  div.textContent = text;
+  return div.innerHTML;
+}
+
+// Alert type change handler
+document.getElementById('alertType').addEventListener('change', (e) => {
+  const type = e.target.value;
+  const thresholdGroup = document.getElementById('thresholdGroup');
+  const spikeThresholdGroup = document.getElementById('spikeThresholdGroup');
+  
+  if (type === 'threshold') {
+    thresholdGroup.style.display = 'block';
+    spikeThresholdGroup.style.display = 'none';
+    document.getElementById('alertThreshold').required = true;
+  } else {
+    thresholdGroup.style.display = 'none';
+    spikeThresholdGroup.style.display = 'block';
+    document.getElementById('alertThreshold').required = false;
+  }
+});
+
+// Email checkbox handler
+document.getElementById('alertSendEmail').addEventListener('change', (e) => {
+  const emailGroup = document.getElementById('emailGroup');
+  if (e.target.checked) {
+    emailGroup.style.display = 'block';
+  } else {
+    emailGroup.style.display = 'none';
+  }
+});
+
+// Save alert
+document.getElementById('saveAlertBtn').addEventListener('click', async () => {
+  const form = document.getElementById('alertForm');
+  if (!form.checkValidity()) {
+    form.reportValidity();
+    return;
+  }
+  
+  const alertData = {
+    name: document.getElementById('alertName').value,
+    alert_type: document.getElementById('alertType').value,
+    attribute: document.getElementById('alertAttribute').value,
+    appliance: document.getElementById('alertAppliance').value || null,
+    enabled: document.getElementById('alertEnabled').checked,
+    threshold: document.getElementById('alertThreshold').value ? parseFloat(document.getElementById('alertThreshold').value) : null,
+    spike_threshold: parseFloat(document.getElementById('alertSpikeThreshold').value) || 2.5,
+    send_email: document.getElementById('alertSendEmail').checked,
+    email_to: document.getElementById('alertEmailTo').value || null
+  };
+  
+  try {
+    const method = editingAlertId ? 'PUT' : 'POST';
+    const body = editingAlertId ? { ...alertData, id: editingAlertId } : alertData;
+    
+    const res = await fetch('/api/alerts', {
+      method: method,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    
+    if (res.ok) {
+      const modal = bootstrap.Modal.getInstance(document.getElementById('addAlertModal'));
+      modal.hide();
+      form.reset();
+      editingAlertId = null;
+      loadAlerts();
+    } else {
+      const error = await res.json();
+      alert('Error: ' + (error.error || 'Failed to save alert'));
+    }
+  } catch (e) {
+    alert('Error: ' + e.message);
+  }
+});
+
+function editAlert(alertId) {
+  fetch('/api/alerts')
+    .then(res => res.json())
+    .then(alerts => {
+      const alert = alerts.find(a => a.id === alertId);
+      if (!alert) return;
+      
+      editingAlertId = alertId;
+      document.getElementById('modalTitle').textContent = 'Edit Alert';
+      document.getElementById('alertName').value = alert.name;
+      document.getElementById('alertType').value = alert.alert_type;
+      document.getElementById('alertAttribute').value = alert.attribute;
+      document.getElementById('alertAppliance').value = alert.appliance || '';
+      document.getElementById('alertEnabled').checked = alert.enabled;
+      document.getElementById('alertThreshold').value = alert.threshold || '';
+      document.getElementById('alertSpikeThreshold').value = alert.spike_threshold || 2.5;
+      document.getElementById('alertSendEmail').checked = alert.send_email !== false;
+      document.getElementById('alertEmailTo').value = alert.email_to || '';
+      
+      // Trigger change events to show/hide fields
+      document.getElementById('alertType').dispatchEvent(new Event('change'));
+      document.getElementById('alertSendEmail').dispatchEvent(new Event('change'));
+      
+      const modal = new bootstrap.Modal(document.getElementById('addAlertModal'));
+      modal.show();
+    });
+}
+
+function deleteAlert(alertId) {
+  if (!confirm('Are you sure you want to delete this alert?')) return;
+  
+  fetch(`/api/alerts?id=${alertId}`, { method: 'DELETE' })
+    .then(res => {
+      if (res.ok) {
+        loadAlerts();
+      } else {
+        alert('Error deleting alert');
+      }
+    });
+}
+
+function markRead(notificationId) {
+  fetch('/api/alerts/notifications', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'mark_read', notification_id: notificationId })
+  })
+    .then(() => loadNotifications());
+}
+
+// Check alerts button
+document.getElementById('checkAlertsBtn').addEventListener('click', async () => {
+  const btn = document.getElementById('checkAlertsBtn');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
+  
+  try {
+    const res = await fetch('/api/alerts/check', { method: 'POST' });
+    const result = await res.json();
+    
+    if (result.triggered && result.triggered.length > 0) {
+      alert(`${result.triggered.length} alert(s) triggered! Check notifications.`);
+      loadNotifications();
+    } else {
+      alert('No alerts triggered.');
+    }
+  } catch (e) {
+    alert('Error checking alerts: ' + e.message);
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = '<i class="bi bi-arrow-clockwise"></i>';
+  }
+});
+
+// Clear notifications
+document.getElementById('clearNotificationsBtn').addEventListener('click', () => {
+  if (!confirm('Clear all notifications?')) return;
+  
+  fetch('/api/alerts/notifications', { method: 'DELETE' })
+    .then(() => loadNotifications());
+});
+
+// Reset modal on close
+document.getElementById('addAlertModal').addEventListener('hidden.bs.modal', () => {
+  document.getElementById('alertForm').reset();
+  document.getElementById('alertSendEmail').checked = true; // Default to enabled
+  editingAlertId = null;
+  document.getElementById('modalTitle').textContent = 'Add Alert';
+  document.getElementById('alertType').dispatchEvent(new Event('change'));
+});
+
+// Initial load
+loadAlerts();
+loadNotifications();
+
+// Send test email
+document.getElementById('sendTestEmailBtn').addEventListener('click', async () => {
+  const btn = document.getElementById('sendTestEmailBtn');
+  const emailTo = document.getElementById('testEmailTo').value.trim();
+  const subject = document.getElementById('testEmailSubject').value.trim();
+  const message = document.getElementById('testEmailMessage').value.trim();
+  const resultDiv = document.getElementById('emailTestResult');
+  
+  if (!message) {
+    resultDiv.innerHTML = '<div class="alert alert-warning">Please enter a message</div>';
+    return;
+  }
+  
+  // Validate email format if provided
+  if (emailTo && (!emailTo.includes('@') || !emailTo.includes('.'))) {
+    resultDiv.innerHTML = '<div class="alert alert-warning">Please enter a valid email address</div>';
+    return;
+  }
+  
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Sending...';
+  resultDiv.innerHTML = '';
+  
+  try {
+    const res = await fetch('/api/email/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email_to: emailTo,
+        subject: subject,
+        message: message
+      })
+    });
+    
+    const result = await res.json();
+    
+    if (res.ok && result.success) {
+      resultDiv.innerHTML = '<div class="alert alert-success"><i class="bi bi-check-circle me-2"></i>Email sent successfully!</div>';
+      // Clear message after success
+      document.getElementById('testEmailMessage').value = 'Test email from Energy Monitor';
+    } else {
+      resultDiv.innerHTML = `<div class="alert alert-danger"><i class="bi bi-exclamation-triangle me-2"></i>Error: ${result.error || 'Failed to send email'}</div>`;
+    }
+  } catch (e) {
+    resultDiv.innerHTML = `<div class="alert alert-danger"><i class="bi bi-exclamation-triangle me-2"></i>Error: ${e.message}</div>`;
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = '<i class="bi bi-send me-1"></i>Send Test Email';
+  }
+});
+
+// Auto-check alerts every 30 seconds
+setInterval(() => {
+  fetch('/api/alerts/check', { method: 'POST' })
+    .then(res => res.json())
+    .then(result => {
+      if (result.triggered && result.triggered.length > 0) {
+        loadNotifications();
+      }
+    })
+    .catch(() => {});
+}, 30000);
+</script>
+{% endblock %}
+

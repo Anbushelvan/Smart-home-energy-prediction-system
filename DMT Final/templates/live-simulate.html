@@ -1,0 +1,478 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="alert alert-info">Simulate Live has been removed.</div>
+
+<div class="accordion mt-3" id="predAcc">
+  <div class="accordion-item">
+    <h2 class="accordion-header" id="hdrMetrics">
+      <button class="accordion-button" type="button" data-bs-toggle="collapse" data-bs-target="#colMetrics" aria-expanded="true" aria-controls="colMetrics">Metrics</button>
+    </h2>
+    <div id="colMetrics" class="accordion-collapse collapse show" aria-labelledby="hdrMetrics" data-bs-parent="#predAcc">
+      <div class="accordion-body">
+        <div class="table-responsive">
+          <table id="metricsTable" class="table table-sm table-striped d-none">
+            <thead>
+              <tr>
+                <th>Model</th>
+                <th>R²</th>
+                <th>MAE</th>
+                <th>RMSE</th>
+                <th>MAPE</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="row mt-3">
+          <div class="col-12 col-md-6">
+            <h6>Top Anomalies</h6>
+            <div id="anomalies" class="small text-muted">None</div>
+          </div>
+          <div class="col-12 col-md-6">
+            <h6>Top Features</h6>
+            <div id="importances" class="small text-muted">None</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="accordion-item">
+    <h2 class="accordion-header" id="hdrSummaries">
+      <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#colSummaries" aria-expanded="false" aria-controls="colSummaries">Summaries</button>
+    </h2>
+    <div id="colSummaries" class="accordion-collapse collapse" aria-labelledby="hdrSummaries" data-bs-parent="#predAcc">
+      <div class="accordion-body">
+        <div class="row g-3" id="summariesRow">
+          <div class="col-12 col-md-6">
+            <div class="card">
+              <div class="card-body">
+                <h6 class="card-title">Selected Model</h6>
+                <ul class="mb-0" id="summarySelected"></ul>
+              </div>
+            </div>
+          </div>
+          <div class="col-12 col-md-6">
+            <div class="card">
+              <div class="card-body">
+                <h6 class="card-title">Best Model</h6>
+                <ul class="mb-0" id="summaryBest"></ul>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const MODEL_NAMES = {
+    'auto': 'Auto (Best)',
+    'linear': 'Linear Regression',
+    'rf': 'Random Forest',
+    'gboost': 'Gradient Boosting',
+    'xgb': 'XGBoost',
+    'catboost': 'CatBoost'
+  };
+
+  const TARGET_UNITS = {
+    Energy: 'Energy (kWh)',
+    Power: 'Power (kW)',
+    Current: 'Current (A)',
+    Voltage: 'Voltage (V)'
+  };
+
+  // Simulate Live button - collect data then predict
+  let liveSimActive = false;
+  let liveSimIdx = 0;
+  let liveTimer = null;
+  let liveDataBuffer = [];
+  const gd = document.getElementById('liveChart');
+  const useRandomChk = document.getElementById('useRandom');
+  
+  document.getElementById('simulateLiveBtn').addEventListener('click', async function() {
+    if (liveSimActive) {
+      clearInterval(liveTimer);
+      this.innerHTML = '<i class="bi bi-lightning me-1"></i>Start Simulation';
+      liveSimActive = false;
+      document.getElementById('liveInfo').classList.add('d-none');
+      return;
+    }
+    const espUrl = document.getElementById('espUrl').value.trim();
+    const useRandom = useRandomChk.checked;
+    if (!useRandom && !espUrl) {
+      alert('Enter ESP IP or enable "Use Random Data"');
+      return;
+    }
+    
+    this.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Collecting...';
+    this.disabled = true;
+    liveSimIdx = 0;
+    liveDataBuffer = [];
+    const bufferSize = parseInt(document.getElementById('liveBufferSize').value || '50', 10);
+    const intervalSeconds = parseFloat(document.getElementById('updateInterval').value || '60', 10);
+    const interval = Math.max(200, Math.round(intervalSeconds * 1000)); // Convert seconds to milliseconds
+    const deviceId = document.getElementById('deviceId').value.trim() || 'esp32';
+    const liveInfoEl = document.getElementById('liveInfo');
+    
+    liveSimActive = true;
+    liveInfoEl.textContent = useRandom ? `Starting random data generator... (0/${bufferSize} points)` : `Connecting to ESP device... (0/${bufferSize} points)`;
+    liveInfoEl.classList.remove('d-none', 'alert-success', 'alert-warning');
+    liveInfoEl.classList.add('alert-info');
+    
+    Plotly.newPlot(gd, [], { 
+      title: 'Collecting Data from ESP...', 
+      xaxis: { title: 'Timestamp' }, 
+      yaxis: { title: 'Energy (kWh)' }, 
+      margin: { t: 60 }
+    });
+
+    // If using random source, start simulator on backend
+    if (useRandom) {
+      try {
+        await fetch('/api/live/sim/start', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ device: deviceId, interval_sec: interval/1000 })
+        });
+      } catch (e) { /* ignore */ }
+    }
+
+    liveTimer = setInterval(async () => {
+      try {
+        // If ESP mode, trigger pull to buffer first
+        if (!useRandom) {
+          const pullRes = await fetch(`/api/live/pull?esp=${encodeURIComponent(espUrl)}&device=${encodeURIComponent(deviceId)}`);
+          if (!pullRes.ok) {
+            clearInterval(liveTimer);
+            document.getElementById('simulateLiveBtn').innerHTML = '<i class="bi bi-lightning me-1"></i>Start Simulation';
+            document.getElementById('simulateLiveBtn').disabled = false;
+            liveSimActive = false;
+            liveInfoEl.textContent = 'Failed to connect to ESP device. Check IP address and try again.';
+            liveInfoEl.classList.remove('d-none', 'alert-info', 'alert-success');
+            liveInfoEl.classList.add('alert-danger');
+            return;
+          }
+        }
+        
+        // Get latest data from buffer
+        const res = await fetch(`/api/live/latest?device=${encodeURIComponent(deviceId)}&max_samples=1`);
+        const j = await res.json();
+        
+        if (j.error || !j.series || j.series.length === 0) {
+          // Wait for next interval if no data yet
+          liveInfoEl.textContent = useRandom ? `Waiting for random data... (${liveDataBuffer.length}/${bufferSize} points)` : `Waiting for data from ESP... (${liveDataBuffer.length}/${bufferSize} points)`;
+          return;
+        }
+        
+        // Find Energy series
+        const energySeries = j.series.find(s => s.name === 'Energy');
+        if (!energySeries || !energySeries.x || energySeries.x.length === 0) {
+          liveInfoEl.textContent = useRandom ? `Waiting for random Energy data... (${liveDataBuffer.length}/${bufferSize} points)` : `Waiting for Energy data... (${liveDataBuffer.length}/${bufferSize} points)`;
+          return;
+        }
+        
+        // Get the latest data point
+        const lastIdx = energySeries.x.length - 1;
+        const row = {
+          Timestamp: energySeries.x[lastIdx],
+          Energy: energySeries.y[lastIdx],
+          Voltage: (j.series.find(s => s.name === 'Voltage')?.y?.[lastIdx]) || null,
+          Current: (j.series.find(s => s.name === 'Current')?.y?.[lastIdx]) || null,
+          Power: (j.series.find(s => s.name === 'Power')?.y?.[lastIdx]) || null
+        };
+        
+        // Check if this is a new data point (avoid duplicates)
+        if (liveDataBuffer.length > 0 && liveDataBuffer[liveDataBuffer.length - 1].Timestamp === row.Timestamp) {
+          // Same timestamp, skip
+          return;
+        }
+        
+        liveDataBuffer.push(row);
+        
+        // Update chart with collected data
+        const xLiveUpdate = liveDataBuffer.map(r => r.Timestamp);
+        const yLiveUpdate = liveDataBuffer.map(r => parseFloat(r.Energy) || 0);
+        const traceLiveUpdate = {
+          x: xLiveUpdate, y: yLiveUpdate,
+          type: 'scatter', mode: 'lines+markers', name: 'Collected Data', 
+          marker: { color: '#20c997', size: 5 }, 
+          line: { color: '#20c997', width: 2 }
+        };
+        Plotly.newPlot(gd, [traceLiveUpdate], { 
+          title: `Collecting Data from ESP... (${liveDataBuffer.length}/${bufferSize})`, 
+          xaxis: { title: 'Timestamp' }, 
+          yaxis: { title: 'Energy (kWh)' }, 
+          margin: { t: 60 }
+        });
+        liveInfoEl.textContent = useRandom ? `Collecting random data... (${liveDataBuffer.length}/${bufferSize} points)` : `Collecting data from ESP... (${liveDataBuffer.length}/${bufferSize} points)`;
+        
+        if (liveDataBuffer.length >= bufferSize) {
+          clearInterval(liveTimer);
+          // stop random generator if used
+          if (useRandom) {
+            try { await fetch('/api/live/sim/stop', { method: 'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ device: deviceId }) }); } catch(e){}
+          }
+          liveSimActive = false;
+          document.getElementById('simulateLiveBtn').innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Running Prediction...';
+          liveInfoEl.textContent = `Data collection complete! Running predictions with ${MODEL_NAMES[document.getElementById('model').value] || document.getElementById('model').value}...`;
+          liveInfoEl.classList.remove('d-none', 'alert-success', 'alert-warning');
+          liveInfoEl.classList.add('alert-info');
+          
+          // Format collected data for prediction
+          const collectedData = liveDataBuffer.map(r => ({
+            Timestamp: r.Timestamp,
+            Energy: r.Energy || 0,
+            Voltage: r.Voltage || 0,
+            Current: r.Current || 0,
+            Power: r.Power || 0,
+            Appliance: 'ESP32',
+            Status: 'ON'
+          }));
+          
+          // Run prediction on collected data using new endpoint
+          const modelId = document.getElementById('model').value;
+          
+          try {
+            const predRes = await fetch('/api/live-simulate/predict', {
+              method: 'POST',
+              headers: {'Content-Type': 'application/json'},
+              body: JSON.stringify({
+                model: modelId,
+                data: collectedData
+              })
+            });
+            const data = await predRes.json();
+            if (data.error) {
+              alert('Prediction failed: ' + JSON.stringify(data));
+              document.getElementById('simulateLiveBtn').innerHTML = '<i class="bi bi-lightning me-1"></i>Start Simulation';
+              document.getElementById('simulateLiveBtn').disabled = false;
+              return;
+            }
+            
+            // Render prediction results like prediction page
+            const traces = [
+              {x: data.x, y: data.y_true, type: 'scatter', mode: 'lines', name: 'Actual'},
+              {x: data.x, y: data.y_pred, type: 'scatter', mode: 'lines', name: 'Predicted'}
+            ];
+            const targetName = 'Energy';
+            const yAxisTitle = TARGET_UNITS[targetName] || targetName;
+            const modelLabel = MODEL_NAMES[data.model] || data.model;
+            const layout = {
+              title: `${modelLabel}: Predicted vs Actual (${targetName})`,
+              xaxis: { title: 'Timestamp' },
+              yaxis: { title: yAxisTitle },
+              legend: { title: { text: 'Series' } },
+              margin: { t: 60 }
+            };
+            Plotly.newPlot('liveChart', traces, layout);
+            
+            // Train vs Test chart
+            (function renderSplit(){
+              const xa = data.x_all || data.x || [];
+              const ya = (data.y_all || data.y_true || []).map(v => (typeof v === 'number' ? v : (v===null? null : Number(v))));
+              const idx = Number.isInteger(data.test_start_index) ? data.test_start_index : Math.max(0, xa.length - (data.y_true||[]).length);
+              const x_train = xa.slice(0, idx);
+              const x_test = xa.slice(idx);
+
+              function cumulative(arr){
+                const out = [];
+                let s = 0, looksCum = true;
+                for (let i=1;i<arr.length;i++){ const d = (arr[i]-arr[i-1]); if (isFinite(d)) { if (d < -1e-9) { looksCum = false; break; } } }
+                if (looksCum) return arr.slice();
+                for (let i=0;i<arr.length;i++){ const v = arr[i]; s += (isFinite(v)? v : 0); out.push(s); }
+                return out;
+              }
+              const y_actual_cum = cumulative(ya);
+              const y_train_cum = y_actual_cum.slice(0, idx);
+              const y_test_cum = y_actual_cum.slice(idx);
+
+              const y_pred = (data.y_pred || []).map(Number);
+              let y_pred_cum = [];
+              let base = (idx>0 && isFinite(y_actual_cum[idx-1])) ? y_actual_cum[idx-1] : 0;
+              let s = base;
+              for (let i=0;i<y_pred.length;i++){ s += (isFinite(y_pred[i])? y_pred[i] : 0); y_pred_cum.push(s); }
+
+              const traces2 = [];
+              if (x_train.length) traces2.push({ x: x_train, y: y_train_cum, type:'scatter', mode:'lines', name:'Train (actual, cumulative)', line:{ color:'#6c757d' } });
+              if (x_test.length) traces2.push({ x: x_test, y: y_test_cum, type:'scatter', mode:'lines', name:'Test (actual, cumulative)', line:{ color:'#0d6efd', width:3 } });
+              if ((data.x||[]).length && y_pred_cum.length) traces2.push({ x: data.x, y: y_pred_cum, type:'scatter', mode:'lines', name:'Test (predicted, cumulative)', line:{ color:'#fd7e14', width:2 } });
+
+              const layout2 = {
+                title:'Cumulative Energy: Train vs Test (highlighted) with Predicted',
+                xaxis:{ title:'Timestamp' }, yaxis:{ title: 'Cumulative Energy (kWh)' }, legend:{ title:{ text:'Series' } }, margin:{ t:60 },
+                shapes: idx>0 && xa.length>idx ? [{
+                  type:'rect', xref:'x', yref:'paper', x0: xa[idx], x1: xa[xa.length-1], y0:0, y1:1, fillcolor:'rgba(13,110,253,0.06)', line:{width:0}
+                }] : []
+              };
+              Plotly.newPlot('splitChart', traces2, layout2);
+              document.getElementById('splitCaption').textContent = `Train samples: ${x_train.length}, Test samples: ${x_test.length}`;
+            })();
+            
+            // Anomalies
+            const anoms = data.anomalies || [];
+            if (anoms.length) {
+              const ax = anoms.map(a => a.t);
+              const ay = anoms.map(a => (typeof a.actual === 'number' ? a.actual : null));
+              const atrace = { x: ax, y: ay, type: 'scatter', mode: 'markers', name: 'Anomalies', marker: { color: '#dc3545', size: 8, symbol: 'x' } };
+              Plotly.addTraces('liveChart', [atrace]);
+            }
+            
+            document.getElementById('chartCaption').textContent = `Predicted vs Actual Energy over time. Collected ${liveDataBuffer.length} points.`;
+            
+            // Best model banner
+            const best = data.best_model;
+            const bestBanner = document.getElementById('bestBanner');
+            if (best) {
+              bestBanner.textContent = `Best model by RMSE: ${MODEL_NAMES[best] || best}`;
+              bestBanner.classList.remove('d-none');
+            } else {
+              bestBanner.classList.add('d-none');
+            }
+            
+            // Metrics table
+            const metricsAll = data.metrics_all || data.metricsAll;
+            const table = document.getElementById('metricsTable');
+            const tbody = table.querySelector('tbody');
+            if (metricsAll) {
+              tbody.innerHTML = '';
+              Object.entries(metricsAll).forEach(([model, mm]) => {
+                const tr = document.createElement('tr');
+                if (model === best) tr.classList.add('table-success');
+                tr.innerHTML = `
+                  <td>${MODEL_NAMES[model] || model}</td>
+                  <td>${mm.R2?.toFixed ? mm.R2.toFixed(3) : mm.R2}</td>
+                  <td>${mm.MAE?.toFixed ? mm.MAE.toFixed(3) : mm.MAE}</td>
+                  <td>${mm.RMSE?.toFixed ? mm.RMSE.toFixed(3) : mm.RMSE}</td>
+                  <td>${mm.MAPE?.toFixed ? mm.MAPE.toFixed(2) : mm.MAPE}</td>`;
+                tbody.appendChild(tr);
+              });
+              table.classList.remove('d-none');
+            } else {
+              table.classList.add('d-none');
+            }
+
+            // Anomalies list
+            (function renderAnoms(){
+              const anoms = data.anomalies || [];
+              const el = document.getElementById('anomalies');
+              if (!anoms || !anoms.length) { el.textContent = 'None'; return; }
+              const rows = anoms.map(a => `${a.t ?? ''} | residual: ${typeof a.residual==='number'?a.residual.toFixed(3):a.residual} | score: ${typeof a.score==='number'?a.score.toFixed(2):a.score}`);
+              el.innerHTML = `<pre class="mb-0">${rows.join('\n')}</pre>`;
+            })();
+
+            // Feature importances
+            (function renderImps(){
+              const imps = data.importances || [];
+              const el = document.getElementById('importances');
+              if (!imps || !imps.length) { el.textContent = 'None'; return; }
+              const rows = imps.map(x => `${x.name}: ${typeof x.value==='number'?x.value.toFixed(4):x.value}`);
+              el.innerHTML = `<pre class="mb-0">${rows.join('\n')}</pre>`;
+            })();
+
+            // Summaries
+            function fmt(n, d=2) { return (typeof n === 'number' && isFinite(n)) ? n.toFixed(d) : '—'; }
+            const sel = data.summaries || {};
+            const selectedId = data.model;
+            const bestId = data.best_model;
+            const bestSummaries = (data.summaries_all && bestId) ? data.summaries_all[bestId] : null;
+            const summarySelected = document.getElementById('summarySelected');
+            const summaryBest = document.getElementById('summaryBest');
+            summarySelected.innerHTML = `
+              <li><strong>Model</strong>: ${MODEL_NAMES[selectedId] || selectedId || '—'}</li>
+              <li><strong>Total energy (kWh)</strong>: ${fmt(sel.actual_total_energy, 4)}</li>
+              <li><strong>Predicted energy (kWh)</strong>: ${fmt(sel.predicted_total_energy, 4)}</li>
+              <li><strong>Unit cost (per kWh)</strong>: ${sel.unit_cost ?? '—'}</li>
+              <li><strong>Estimated cost (Actual)</strong>: ${fmt(sel.actual_estimated_cost, 4)}</li>
+              <li><strong>Estimated cost (Predicted)</strong>: ${fmt(sel.predicted_estimated_cost, 4)}</li>`;
+            if (bestSummaries) {
+              summaryBest.innerHTML = `
+                <li><strong>Model</strong>: ${MODEL_NAMES[bestId] || bestId}</li>
+                <li><strong>Total energy (kWh)</strong>: ${fmt(bestSummaries.actual_total_energy, 4)}</li>
+                <li><strong>Predicted energy (kWh)</strong>: ${fmt(bestSummaries.predicted_total_energy, 4)}</li>
+                <li><strong>Unit cost (per kWh)</strong>: ${bestSummaries.unit_cost ?? '—'}</li>
+                <li><strong>Estimated cost (Actual)</strong>: ${fmt(bestSummaries.actual_estimated_cost, 4)}</li>
+                <li><strong>Estimated cost (Predicted)</strong>: ${fmt(bestSummaries.predicted_estimated_cost, 4)}</li>`;
+            } else {
+              summaryBest.innerHTML = '<li>No best-model summaries available.</li>';
+            }
+            
+            lastPredictionData = data; // Store for export
+            liveInfoEl.textContent = `✓ Prediction complete! Collected ${liveDataBuffer.length} points and analyzed with ${MODEL_NAMES[modelId] || modelId}`;
+            liveInfoEl.classList.remove('d-none', 'alert-info', 'alert-warning');
+            liveInfoEl.classList.add('alert-success');
+            document.getElementById('simulateLiveBtn').innerHTML = '<i class="bi bi-lightning me-1"></i>Start Simulation';
+            document.getElementById('simulateLiveBtn').disabled = false;
+          } catch (e) {
+            console.error('Prediction error:', e);
+            liveInfoEl.textContent = `Error: ${e.message}`;
+            liveInfoEl.classList.remove('d-none', 'alert-info', 'alert-success');
+            liveInfoEl.classList.add('alert-warning');
+            document.getElementById('simulateLiveBtn').innerHTML = '<i class="bi bi-lightning me-1"></i>Start Simulation';
+            document.getElementById('simulateLiveBtn').disabled = false;
+          }
+        }
+      } catch (e) {
+        console.error('Error in live simulation:', e);
+        clearInterval(liveTimer);
+        if (useRandom) {
+          try { await fetch('/api/live/sim/stop', { method: 'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ device: deviceId }) }); } catch(_){}
+        }
+        liveSimActive = false;
+        document.getElementById('simulateLiveBtn').innerHTML = '<i class="bi bi-lightning me-1"></i>Start Simulation';
+        document.getElementById('simulateLiveBtn').disabled = false;
+        liveInfoEl.textContent = `Error: ${e.message}`;
+        liveInfoEl.classList.remove('d-none', 'alert-info', 'alert-success');
+        liveInfoEl.classList.add('alert-danger');
+      }
+    }, interval);
+  });
+
+  // Toggle ESP input visibility based on random mode
+  useRandomChk.addEventListener('change', () => {
+    const espGroup = document.getElementById('espUrl').closest('.col-12');
+    if (useRandomChk.checked) {
+      espGroup.classList.add('d-none');
+    } else {
+      espGroup.classList.remove('d-none');
+    }
+  });
+
+  // Export handlers
+  let lastPredictionData = null;
+  document.getElementById('dlCsvBtn').onclick = () => {
+    if (lastPredictionData && lastPredictionData.x) {
+      const rows = ['Timestamp,Actual,Predicted'];
+      const x = lastPredictionData.x || [];
+      const yt = lastPredictionData.y_true || [];
+      const yp = lastPredictionData.y_pred || [];
+      for (let i = 0; i < x.length; i++) {
+        rows.push(`${x[i]},${yt[i] ?? ''},${yp[i] ?? ''}`);
+      }
+      const blob = new Blob([rows.join('\n')], {type: 'text/csv'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = 'live_prediction.csv'; a.click();
+      URL.revokeObjectURL(url);
+    } else if (liveDataBuffer && liveDataBuffer.length > 0) {
+      const rows = ['Timestamp,Energy'];
+      liveDataBuffer.forEach(r => {
+        rows.push(`${r.Timestamp},${r.Energy || ''}`);
+      });
+      const blob = new Blob([rows.join('\n')], {type: 'text/csv'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = 'live_collected_data.csv'; a.click();
+      URL.revokeObjectURL(url);
+    } else {
+      alert('No data to export. Start simulation first.');
+    }
+  };
+
+  document.getElementById('dlPngBtn').onclick = async () => {
+    const url = await Plotly.toImage('liveChart', { format: 'png', width: 1200, height: 600 });
+    const a = document.createElement('a');
+    a.href = url; a.download = 'live_chart.png'; a.click();
+  };
+</script>
+{% endblock %}
+
